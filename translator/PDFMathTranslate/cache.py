@@ -195,7 +195,9 @@ def close_existing_db_connection():
 def init_test_db():
     import tempfile
 
-    cache_db_path = tempfile.mktemp(suffix=".db")
+    fd, cache_db_path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    
     test_db = SqliteDatabase(
         cache_db_path,
         pragmas={
