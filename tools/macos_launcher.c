@@ -13,7 +13,7 @@
 // cleared. Output goes to ~/Library/Logs/LinguaHaru.log.
 //
 // Prebuilt into assets/macos/LinguaHaru-launcher (cross-compiled on Windows):
-//   python -m ziglang cc -target aarch64-macos -O2 -o assets/macos/LinguaHaru-launcher tools/macos_launcher.c
+//   python -m ziglang cc -target aarch64-macos.13.0 -O2 -o assets/macos/LinguaHaru-launcher tools/macos_launcher.c
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -75,6 +76,17 @@ static int fail(const char *why) {
     return 1;
 }
 
+// A regular file we can open; `mode` lists permission bits of which at least one
+// must be set (0 = none needed). Checks the opened descriptor, not the path.
+static int is_file(const char *path, mode_t mode) {
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);   // never block on a FIFO
+    if (fd < 0) return 0;
+    struct stat st;
+    int ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (!mode || (st.st_mode & mode));
+    close(fd);
+    return ok;
+}
+
 int main(void) {
     char exe[PATH_MAX], cfg[PATH_MAX], root[PATH_MAX], py[PATH_MAX], log[PATH_MAX];
     uint32_t n = sizeof exe;
@@ -107,7 +119,7 @@ int main(void) {
     char probe[PATH_MAX], pydir[PATH_MAX];
     snprintf(probe, sizeof probe, "%s/app_qt.py", root);
     snprintf(py, sizeof py, "%s/python/bin/python3", root);
-    if (access(probe, R_OK) != 0 || access(py, X_OK) != 0)
+    if (!is_file(probe, 0) || !is_file(py, S_IXUSR | S_IXGRP | S_IXOTH))
         return fail("LinguaHaru.app must stay inside the unzipped LinguaHaru folder "
                     "(next to its python folder). Please open it from there. / "
                     "请在解压出的 LinguaHaru 文件夹内打开 LinguaHaru.app，不要单独移动它。");
@@ -133,7 +145,8 @@ int main(void) {
     posix_spawn_file_actions_adddup2(&fa, 1, 2);
     char *argv[] = {py, "app_qt.py", NULL};
     pid_t pid;
-    if (posix_spawn(&pid, py, &fa, NULL, argv, environ) != 0) return 1;
+    if (posix_spawn(&pid, py, &fa, NULL, argv, environ) != 0)
+        return fail("Can't start the bundled Python.");
     int st;
     waitpid(pid, &st, 0);
     return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
